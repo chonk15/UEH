@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Universal Eco Homes – Customer CRM</title>
+  <style>
+    :root {
+      --brand: #0f8a5f;
+      --brand-dark: #0c6e4c;
+    }
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif; background:#f6f7f9; margin:0; }
+    header { background: #ffffff; border-bottom:1px solid #e5e7eb; }
+    .hdr { max-width: 1100px; margin: 0 auto; padding: 16px 24px; display:flex; align-items:center; justify-content:space-between; }
+    .brand { display:flex; align-items:center; gap:10px; }
+    .brand-logo { width:36px; height:36px; background:var(--brand); border-radius:10px; display:grid; place-items:center; color:white; font-weight:700; }
+    .brand-title { font-weight:700; }
+    .container { max-width: 1100px; margin: 0 auto; padding: 24px; }
+    h1 { margin: 0 0 4px 0; }
+    .card { background:#fff; border:1px solid #e5e7eb; border-radius:16px; padding:16px; box-shadow: 0 1px 2px rgba(0,0,0,.04); }
+    .row { display:grid; gap:12px; }
+    .grid-3 { grid-template-columns: repeat(3,minmax(0,1fr)); }
+    .grid-4 { grid-template-columns: repeat(4,minmax(0,1fr)); }
+    .grid-5 { grid-template-columns: repeat(5,minmax(0,1fr)); }
+    input, select, button { font: inherit; }
+    input, select { border:1px solid #d1d5db; border-radius:8px; padding:10px 12px; width:100%; }
+    input.err { border-color:#dc2626; background:#fff1f2; }
+    label.chk { display:flex; align-items:center; gap:8px; font-size:14px; }
+    .btn { padding:10px 14px; border-radius:10px; border:1px solid #cbd5e1; background:#fff; cursor:pointer; }
+    .btn-primary { background:var(--brand); border-color:var(--brand-dark); color:#fff; }
+    .btn-primary:disabled { background:#94a3b8; border-color:#94a3b8; cursor:not-allowed; }
+    .btn-ghost { border-color:transparent; }
+    .muted { color:#6b7280; font-size:14px; }
+    table { width:100%; border-collapse: collapse; margin-top: 12px; background:#fff; border:1px solid #e5e7eb; border-radius:12px; overflow:hidden; }
+    thead tr { background:#eef7f2; }
+    th, td { padding:10px 12px; border-top:1px solid #e5e7eb; text-align:left; font-size:14px; }
+    th { font-weight:600; border-top:none; }
+    .flex { display:flex; gap:8px; align-items:center; flex-wrap: wrap; }
+    .right { margin-left:auto; }
+    .tag { display:inline-block; padding:2px 8px; border-radius:999px; border:1px solid #d1d5db; font-size:12px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="hdr">
+      <div class="brand">
+        <div class="brand-logo">UEH</div>
+        <div>
+          <div class="brand-title">Universal Eco Homes</div>
+          <div class="muted">Customer CRM</div>
+        </div>
+      </div>
+      <div class="flex">
+        <button id="exportCsv" class="btn">Export CSV</button>
+        <button id="clearAll" class="btn btn-ghost" title="Removes all saved customers">Clear ALL</button>
+      </div>
+    </div>
+  </header>
+
+  <div id="root"></div>
+
+  <!-- React / ReactDOM / Babel (CDN) -->
+  <script src="https://unpkg.com/react@18/umd/react.development.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <!-- XLSX for Excel/CSV parsing -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+
+  <!-- App Code -->
+  <script type="text/babel">
+    const { useEffect, useMemo, useState } = React;
+
+    const LS_KEY = "ueh_customer_crm_v2";
+    const EPC_VALUES = ["A","B","C","D","E","F","G"];
+
+    const UK_POSTCODE_RE = new RegExp(
+      String.raw\`^(GIR\\s?0AA|(?:[A-PR-UWYZ][0-9][0-9]?[A-HJKMNPR-Y]?|[A-PR-UWYZ][A-HK-Y][0-9][0-9]?[ABEHMNPRV-Y]?)\\s?[0-9][ABD-HJLNP-UW-Z]{2})$\`
+    );
+
+    const toBool = (v) => {
+      if (typeof v === "boolean") return v;
+      if (v == null) return false;
+      const s = String(v).trim().toLowerCase();
+      return ["y","yes","true","1","t"].includes(s);
+    };
+    const normaliseHeader = (s) => String(s || "").toLowerCase().replace(/\\s+/g, " ").trim();
+
+    function loadStore() {
+      try { const raw = localStorage.getItem(LS_KEY); return raw ? JSON.parse(raw) : []; } catch { return []; }
+    }
+    function saveStore(data) { localStorage.setItem(LS_KEY, JSON.stringify(data)); }
+
+    function App(){
+      const [customers, setCustomers] = useState(() => loadStore());
+      const [form, setForm] = useState({});
+      const [error, setError] = useState("");
+      const [importMsg, setImportMsg] = useState("");
+
+      useEffect(() => saveStore(customers), [customers]);
+
+      const cleanPost = (s) => (s||"").toUpperCase().replace(/\\s+/g,"").replace(/(.+)(..)$/,"$1 $2").trim();
+      const isUKPostcode = (s) => UK_POSTCODE_RE.test((s||"").toUpperCase().trim());
+
+      const isValid = (c) => Boolean(
+        c.surname && c.address && isUKPostcode(c.postcode) &&
+        ((c.phoneNumber && c.phoneNumber.trim()) || (c.mobileNumber && c.mobileNumber.trim()))
+      );
+
+      const addCustomer = () => {
+        const draft = { ...form, postcode: cleanPost(form.postcode) };
+        if (!isValid(draft)) {
+          setError("Please enter Surname, Address, a valid UK Postcode (e.g., SW1A 1AA), and at least one phone.");
+          return;
+        }
+        setError("");
+        setCustomers(prev => [{ id: crypto.randomUUID(), createdAt: new Date().toISOString(), ...draft }, ...prev]);
+        setForm({});
+      };
+
+      const clearAll = () => {
+        if (confirm("Clear ALL saved customers? This cannot be undone.")) {
+          setCustomers([]);
+          localStorage.removeItem(LS_KEY);
+        }
+      };
+
+      const importFile = async (file) => {
+        setImportMsg("");
+        const buf = await file.arrayBuffer();
+        let rows = [];
+        const name = file.name.toLowerCase();
+        try {
+          let wb, ws;
+          if (name.endsWith(".csv")) {
+            const text = new TextDecoder().decode(buf);
+            wb = XLSX.read(text, { type: "string" });
+          } else {
+            wb = XLSX.read(buf, { type: "array" });
+          }
+          ws = wb.Sheets[wb.SheetNames[0]];
+          rows = XLSX.utils.sheet_to_json(ws);
+
+          const mapped = [];
+          let skipped = 0;
+
+          rows.forEach((r) => {
+            const kv = {};
+            Object.keys(r).forEach(k => { kv[normaliseHeader(k)] = r[k]; });
+            const c = {
+              surname: kv["surname"] ?? kv["last name"] ?? kv["lastname"],
+              address: kv["address"],
+              postcode: cleanPost(kv["postcode"] || kv["post code"] || kv["postal code"]),
+              phoneNumber: kv["phone number"] ?? kv["phone"],
+              mobileNumber: kv["mobile number"] ?? kv["mobile"],
+              roofCoating: toBool(kv["roof coating"]),
+              wallCoating: toBool(kv["wall coating"]),
+              openCellFoam: toBool(kv["open cell foam"]),
+              closedCellFoam: toBool(kv["closed cell foam"]),
+              actisLoftInsulation: toBool(kv["actis loft insulation"]),
+              epcRating: (() => {
+                const v = (kv["epc rating"] || "").toString().trim().toUpperCase();
+                return EPC_VALUES.includes(v) ? v : "";
+              })(),
+            };
+            if (isValid(c)) {
+              mapped.push({ id: crypto.randomUUID(), createdAt: new Date().toISOString(), ...c });
+            } else {
+              skipped++;
+            }
+          });
+
+          if (mapped.length) setCustomers(prev => [...mapped, ...prev]);
+          setImportMsg(\`Imported \${mapped.length} row(s). Skipped \${skipped} invalid row(s).\`);
+        } catch (err){
+          console.error(err);
+          alert("Import failed. Please check the file format.");
+        }
+      };
+
+      // CSV export
+      const exportCSV = () => {
+        const headers = ["Surname","Address","Postcode","Phone Number","Mobile Number","Roof Coating","Wall Coating","Open Cell foam","Closed Cell Foam","Actis loft insulation","EPC rating"];
+        const rows = customers.map(c => [
+          c.surname, c.address, c.postcode, c.phoneNumber||"", c.mobileNumber||"",
+          c.roofCoating ? "Yes":"No", c.wallCoating ? "Yes":"No",
+          c.openCellFoam ? "Yes":"No", c.closedCellFoam ? "Yes":"No",
+          c.actisLoftInsulation ? "Yes":"No", c.epcRating||""
+        ]);
+        const csv = [headers, ...rows].map(r => r.map(v => {
+          const s = String(v ?? "");
+          return /[",\\n]/.test(s) ? '"' + s.replace(/"/g,'""') + '"' : s;
+        }).join(",")).join("\\n");
+        const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url; a.download = "ueh_customers.csv"; a.click();
+        URL.revokeObjectURL(url);
+      };
+
+      // Hook up header buttons
+      useEffect(() => {
+        const btnCsv = document.getElementById("exportCsv");
+        const btnClear = document.getElementById("clearAll");
+        btnCsv.onclick = exportCSV;
+        btnClear.onclick = clearAll;
+        return () => { btnCsv.onclick = null; btnClear.onclick = null; };
+      }, [customers]);
+
+      const postcodeErr = form.postcode && !form.postcode.trim() ? true : (form.postcode ? !isUKPostcode(form.postcode) : false);
+
+      const canSave = isValid({ ...form, postcode: cleanPost(form.postcode) });
+
+      return (
+        <div className="container">
+          <div className="muted">Required: <b>Surname</b>, <b>Address</b>, <b>valid UK Postcode</b>, and <b>at least one phone</b>.</div>
+
+          <div style={{height:12}} />
+
+          <div className="card">
+            <div className="row grid-3">
+              <input placeholder="Surname*" value={form.surname||""} onChange={e=>setForm(p=>({...p, surname:e.target.value}))} />
+              <input className="col-span-2" placeholder="Address*" value={form.address||""} onChange={e=>setForm(p=>({...p, address:e.target.value}))} />
+              <input className={postcodeErr?'err':''} placeholder="Postcode* (e.g., SW1A 1AA)" value={form.postcode||""} onChange={e=>setForm(p=>({...p, postcode:e.target.value.toUpperCase()}))} />
+              <input placeholder="Phone Number" value={form.phoneNumber||""} onChange={e=>setForm(p=>({...p, phoneNumber:e.target.value}))} />
+              <input placeholder="Mobile Number" value={form.mobileNumber||""} onChange={e=>setForm(p=>({...p, mobileNumber:e.target.value}))} />
+              <select value={form.epcRating||""} onChange={e=>setForm(p=>({...p, epcRating:e.target.value}))}>
+                <option value="">EPC rating</option>
+                {EPC_VALUES.map(v => <option key={v} value={v}>{v}</option>)}
+              </select>
+            </div>
+
+            <div style={{height:8}} />
+
+            <div className="row grid-5">
+              {[
+                { key: "roofCoating", label: "Roof Coating" },
+                { key: "wallCoating", label: "Wall Coating" },
+                { key: "openCellFoam", label: "Open Cell foam" },
+                { key: "closedCellFoam", label: "Closed Cell Foam" },
+                { key: "actisLoftInsulation", label: "Actis loft insulation" },
+              ].map(f => (
+                <label key={f.key} className="chk">
+                  <input type="checkbox" checked={Boolean(form[f.key])}
+                    onChange={e=>setForm(prev=>({...prev, [f.key]: e.target.checked}))} />
+                  {f.label}
+                </label>
+              ))}
+            </div>
+
+            {error && <div style={{color:"#b91c1c", marginTop:8}}>{error}</div>}
+
+            <div style={{height:8}} />
+            <div className="flex">
+              <button className="btn btn-primary" disabled={!canSave} onClick={addCustomer}>Add Customer</button>
+              <button className="btn" onClick={()=>setForm({})}>Clear</button>
+            </div>
+          </div>
+
+          <div style={{height:16}} />
+
+          <div className="card">
+            <div className="flex">
+              <div>
+                <div className="muted"><b>Bulk import</b> from Excel/CSV</div>
+                <input id="fileInput" type="file" accept=".xlsx,.xls,.csv"
+                  onChange={e=>{ const f=e.target.files?.[0]; if(f) importFile(f); e.target.value=null; }} />
+              </div>
+              <button className="btn" onClick={() => {
+                const headers = [
+                  "Surname","Address","Postcode","Phone Number","Mobile Number",
+                  "Roof Coating","Wall Coating","Open Cell foam","Closed Cell Foam","Actis loft insulation","EPC rating"
+                ];
+                const ws = XLSX.utils.aoa_to_sheet([headers]);
+                const wb = XLSX.utils.book_new();
+                XLSX.utils.book_append_sheet(wb, ws, "Template");
+                const out = XLSX.write(wb, { type: "array", bookType: "xlsx" });
+                const blob = new Blob([out], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url; a.download = "crm_import_template.xlsx"; a.click();
+                URL.revokeObjectURL(url);
+              }}>Download template (.xlsx)</button>
+            </div>
+            {importMsg && <div className="muted" style={{marginTop:8}}>{importMsg}</div>}
+          </div>
+
+          <div style={{height:16}} />
+
+          <table>
+            <thead>
+              <tr>
+                <th>Surname</th><th>Address</th><th>Postcode</th><th>Phone</th><th>Mobile</th>
+                <th>Roof</th><th>Wall</th><th>Open Cell</th><th>Closed Cell</th><th>Actis</th><th>EPC</th>
+              </tr>
+            </thead>
+            <tbody>
+              {customers.map(c => (
+                <tr key={c.id}>
+                  <td>{c.surname}</td><td>{c.address}</td><td>{c.postcode}</td>
+                  <td>{c.phoneNumber || "—"}</td><td>{c.mobileNumber || "—"}</td>
+                  <td>{c.roofCoating ? "Yes" : "No"}</td><td>{c.wallCoating ? "Yes" : "No"}</td>
+                  <td>{c.openCellFoam ? "Yes" : "No"}</td><td>{c.closedCellFoam ? "Yes" : "No"}</td>
+                  <td>{c.actisLoftInsulation ? "Yes" : "No"}</td><td>{c.epcRating || "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+
+          <div className="muted" style={{marginTop:12}}>Data is stored locally in your browser using localStorage.</div>
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById("root"));
+    root.render(<App />);
+  </script>
+</body>
+</html>
